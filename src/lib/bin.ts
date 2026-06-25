@@ -76,9 +76,9 @@ export function ytdlpExtraArgs(): string[] {
   const cookies = writableCookies()
   if (cookies) args.push('--cookies', cookies)
 
-  // web_safari: cliente família web (usa os cookies p/ passar o bloqueio) que
-  // costuma entregar formatos HTTPS normais em vez de SABR. Configurável por env.
-  const client = process.env.YT_DLP_PLAYER_CLIENT ?? 'web_safari'
+  // Player client só é forçado se definido via env (em IP residencial o padrão do
+  // yt-dlp funciona melhor; o override só serve para tentativas em servidor).
+  const client = process.env.YT_DLP_PLAYER_CLIENT
   if (client) args.push('--extractor-args', `youtube:player_client=${client}`)
 
   // Proxy residencial: a solução definitiva p/ o bloqueio de IP de datacenter.
