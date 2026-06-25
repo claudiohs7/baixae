@@ -9,6 +9,10 @@
 //
 // Também aceita YT_DLP_PATH / FFMPEG_PATH via env (útil em Docker/VPS com binários
 // do sistema).
+import { copyFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 let cached: { ytdlp: string; ffmpeg: string } | null = null
 
 export async function resolveBinaries(): Promise<{ ytdlp: string; ffmpeg: string }> {
@@ -37,13 +41,43 @@ export async function resolveBinaries(): Promise<{ ytdlp: string; ffmpeg: string
   return cached
 }
 
+// O yt-dlp REESCREVE o arquivo de cookies após usar. No Render, os Secret Files
+// ficam em /etc/secrets (somente leitura) → crasha com "Read-only file system".
+// Por isso copiamos o arquivo para uma pasta gravável (/tmp) e usamos a cópia.
+let cookiePath: string | null | undefined
+
+function writableCookies(): string | null {
+  if (cookiePath !== undefined) return cookiePath
+  const src = process.env.YT_DLP_COOKIES
+  if (!src || !existsSync(src)) {
+    cookiePath = null
+    return null
+  }
+  try {
+    const dest = join(tmpdir(), 'yt-cookies.txt')
+    copyFileSync(src, dest)
+    cookiePath = dest
+  } catch {
+    cookiePath = src // melhor tentar do que nada
+  }
+  return cookiePath
+}
+
 /**
- * Args extras para o yt-dlp. Em servidores (Render/VPS) o YouTube bloqueia IPs de
- * datacenter; passar cookies de uma conta logada contorna isso.
- * Configure YT_DLP_COOKIES com o caminho de um arquivo cookies.txt (ex.: Secret File
- * no Render).
+ * Args extras para o yt-dlp em servidores:
+ * - --cookies: contorna o bloqueio de IP de datacenter ("not a bot").
+ * - --extractor-args player_client: força clientes que entregam formatos baixáveis
+ *   (o YouTube serve só SABR para alguns clientes/IPs → "Requested format is not available").
+ * Ambos configuráveis por env (YT_DLP_COOKIES / YT_DLP_PLAYER_CLIENT).
  */
 export function ytdlpExtraArgs(): string[] {
-  const cookies = process.env.YT_DLP_COOKIES
-  return cookies ? ['--cookies', cookies] : []
+  const args: string[] = []
+
+  const cookies = writableCookies()
+  if (cookies) args.push('--cookies', cookies)
+
+  const client = process.env.YT_DLP_PLAYER_CLIENT ?? 'default,tv,ios'
+  if (client) args.push('--extractor-args', `youtube:player_client=${client}`)
+
+  return args
 }
