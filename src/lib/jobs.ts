@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
-import { resolveBinaries } from './bin'
+import { resolveBinaries, ytdlpExtraArgs } from './bin'
 
 const BASE_ARGS = ['--no-warnings', '--no-playlist', '--no-check-certificates']
 
@@ -115,6 +115,7 @@ async function launch(
     '--progress-template',
     'PROG:%(progress._percent_str)s',
     '--ffmpeg-location', ffmpeg,
+    ...ytdlpExtraArgs(),
     ...BASE_ARGS,
     url,
   ]

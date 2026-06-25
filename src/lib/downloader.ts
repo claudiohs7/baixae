@@ -2,7 +2,7 @@
 // Carregado só via `await import('#/lib/downloader')` de handlers de servidor.
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { resolveBinaries } from './bin'
+import { resolveBinaries, ytdlpExtraArgs } from './bin'
 import type { VideoInfo, VideoQuality } from './youtube'
 
 const execFileAsync = promisify(execFile)
@@ -35,7 +35,12 @@ export async function fetchVideoInfo(videoId: string): Promise<VideoInfo> {
   const { ytdlp } = await resolveBinaries()
   const { stdout } = await execFileAsync(
     ytdlp,
-    ['--dump-single-json', ...BASE_ARGS, `https://www.youtube.com/watch?v=${videoId}`],
+    [
+      '--dump-single-json',
+      ...ytdlpExtraArgs(),
+      ...BASE_ARGS,
+      `https://www.youtube.com/watch?v=${videoId}`,
+    ],
     { maxBuffer: 1024 * 1024 * 128, windowsHide: true },
   )
   const raw = JSON.parse(stdout) as RawInfo

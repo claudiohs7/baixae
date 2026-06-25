@@ -36,3 +36,14 @@ export async function resolveBinaries(): Promise<{ ytdlp: string; ffmpeg: string
   cached = { ytdlp, ffmpeg }
   return cached
 }
+
+/**
+ * Args extras para o yt-dlp. Em servidores (Render/VPS) o YouTube bloqueia IPs de
+ * datacenter; passar cookies de uma conta logada contorna isso.
+ * Configure YT_DLP_COOKIES com o caminho de um arquivo cookies.txt (ex.: Secret File
+ * no Render).
+ */
+export function ytdlpExtraArgs(): string[] {
+  const cookies = process.env.YT_DLP_COOKIES
+  return cookies ? ['--cookies', cookies] : []
+}

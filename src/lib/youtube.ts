@@ -67,6 +67,9 @@ export const extractVideo = createServerFn({ method: 'POST' })
       return info
     } catch (err) {
       if (err instanceof Error && err.message.includes('Nenhum formato')) throw err
+      // Loga o motivo real (stderr do yt-dlp) nos logs do servidor para diagnóstico.
+      const e = err as { stderr?: string; message?: string }
+      console.error('[extractVideo] yt-dlp falhou:', e.stderr || e.message || err)
       throw new Error(
         'Não consegui ler esse vídeo. Ele pode ser privado, restrito por idade ou indisponível.',
       )
