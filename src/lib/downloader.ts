@@ -33,6 +33,20 @@ const sizeOf = (f: RawFormat): number => f.filesize ?? f.filesize_approx ?? 0
 /** Lê os metadados do vídeo e monta a lista de qualidades disponíveis. */
 export async function fetchVideoInfo(videoId: string): Promise<VideoInfo> {
   const { ytdlp } = await resolveBinaries()
+
+  // Diagnóstico: confirma se o arquivo de cookies está configurado e existe.
+  const cookiesPath = process.env.YT_DLP_COOKIES
+  if (cookiesPath) {
+    const { existsSync, statSync } = await import('node:fs')
+    const ok = existsSync(cookiesPath)
+    console.log(
+      `[cookies] YT_DLP_COOKIES=${cookiesPath} | existe=${ok}` +
+        (ok ? ` | bytes=${statSync(cookiesPath).size}` : ''),
+    )
+  } else {
+    console.log('[cookies] YT_DLP_COOKIES não definido')
+  }
+
   const { stdout } = await execFileAsync(
     ytdlp,
     [
