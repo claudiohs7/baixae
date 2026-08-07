@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  List,
   Loader2,
   Music,
   Play,
@@ -13,17 +14,36 @@ import {
   Video,
   X,
 } from 'lucide-react'
-import { extractVideo, type VideoInfo, type VideoQuality } from '#/lib/youtube'
+import {
+  extractVideo,
+  extractPlaylist,
+  isPlaylistUrl,
+  type VideoInfo,
+  type VideoQuality,
+  type PlaylistInfo,
+} from '#/lib/youtube'
 
 export const Route = createFileRoute('/')({ component: Home })
 
 type DownloadState = {
-  quality: VideoQuality
+  currentTitle: string
+  quality: { id: string; label: string; kind: 'video' | 'audio'; ext: string }
   percent: number
   status: 'starting' | 'downloading' | 'processing' | 'done' | 'error'
   stage: string
   error?: string
+  queueTotal?: number
+  queuePos?: number // 0-based
 }
+
+const PLAYLIST_QUALITIES = [
+  { id: '1080', label: '1080p', ext: 'mp4', kind: 'video' as const },
+  { id: '720', label: '720p', ext: 'mp4', kind: 'video' as const },
+  { id: '480', label: '480p', ext: 'mp4', kind: 'video' as const },
+  { id: '360', label: '360p', ext: 'mp4', kind: 'video' as const },
+  { id: 'audio', label: 'Áudio (m4a)', ext: 'm4a', kind: 'audio' as const },
+  { id: 'mp3', label: 'MP3', ext: 'mp3', kind: 'audio' as const },
+]
 
 function formatDuration(seconds: number | null): string {
   if (!seconds || seconds <= 0) return ''
@@ -42,12 +62,26 @@ function formatSize(bytes: number | null): string {
 
 function Home() {
   const extract = useServerFn(extractVideo)
+  const extractPl = useServerFn(extractPlaylist)
+
   const [url, setUrl] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // single video
   const [info, setInfo] = useState<VideoInfo | null>(null)
+
+  // playlist
+  const [playlist, setPlaylist] = useState<PlaylistInfo | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [playlistQuality, setPlaylistQuality] = useState('720')
+
+  // download
   const [download, setDownload] = useState<DownloadState | null>(null)
   const esRef = useRef<EventSource | null>(null)
+  const queueRef = useRef<Array<{ videoId: string; title: string }>>([])
+  const queuePosRef = useRef(0)
+  const queueQualityRef = useRef(PLAYLIST_QUALITIES[0])
 
   useEffect(() => () => esRef.current?.close(), [])
 
@@ -57,9 +91,17 @@ function Home() {
     setLoading(true)
     setError(null)
     setInfo(null)
+    setPlaylist(null)
+    setSelectedIds(new Set())
     try {
-      const result = await extract({ data: url })
-      setInfo(result)
+      if (isPlaylistUrl(url)) {
+        const result = await extractPl({ data: url })
+        setPlaylist(result)
+        setSelectedIds(new Set(result.items.map((i) => i.videoId)))
+      } else {
+        const result = await extract({ data: url })
+        setInfo(result)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Algo deu errado. Tente outro link.')
     } finally {
@@ -75,12 +117,17 @@ function Home() {
     a.remove()
   }
 
-  function startDownload(q: VideoQuality) {
-    if (!info) return
+  function startSingleDownload(
+    videoId: string,
+    title: string,
+    quality: { id: string; label: string; kind: 'video' | 'audio'; ext: string },
+    queueTotal?: number,
+    queuePos?: number,
+  ) {
     esRef.current?.close()
-    setDownload({ quality: q, percent: 0, status: 'starting', stage: 'Iniciando…' })
+    setDownload({ currentTitle: title, quality, percent: 0, status: 'starting', stage: 'Iniciando…', queueTotal, queuePos })
 
-    const es = new EventSource(`/api/progress?v=${info.videoId}&q=${q.id}`)
+    const es = new EventSource(`/api/progress?v=${videoId}&q=${quality.id}`)
     esRef.current = es
 
     es.onmessage = (e) => {
@@ -98,7 +145,16 @@ function Home() {
       )
       if (data.status === 'done' && data.jobId) {
         es.close()
-        triggerFileDownload(data.jobId, info.title)
+        triggerFileDownload(data.jobId, title)
+        const nextPos = queuePosRef.current + 1
+        if (queueTotal !== undefined && nextPos < queueTotal) {
+          queuePosRef.current = nextPos
+          const next = queueRef.current[nextPos]
+          const q = queueQualityRef.current
+          setTimeout(() => {
+            startSingleDownload(next.videoId, next.title, q, queueTotal, nextPos)
+          }, 800)
+        }
       } else if (data.status === 'error') {
         es.close()
       }
@@ -114,9 +170,45 @@ function Home() {
     }
   }
 
+  function handleQualityClick(q: VideoQuality) {
+    if (!info) return
+    startSingleDownload(info.videoId, info.title, q)
+  }
+
+  function startPlaylistQueue() {
+    if (!playlist || selectedIds.size === 0) return
+    const selectedItems = playlist.items.filter((i) => selectedIds.has(i.videoId))
+    const quality = PLAYLIST_QUALITIES.find((q) => q.id === playlistQuality) ?? PLAYLIST_QUALITIES[1]
+    queueRef.current = selectedItems.map((i) => ({ videoId: i.videoId, title: i.title }))
+    queueQualityRef.current = quality
+    queuePosRef.current = 0
+    const first = queueRef.current[0]
+    startSingleDownload(first.videoId, first.title, quality, selectedItems.length, 0)
+  }
+
   function closeModal() {
     esRef.current?.close()
     setDownload(null)
+    queueRef.current = []
+    queuePosRef.current = 0
+  }
+
+  function toggleSelectAll() {
+    if (!playlist) return
+    if (selectedIds.size === playlist.items.length) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(playlist.items.map((i) => i.videoId)))
+    }
+  }
+
+  function toggleItem(videoId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(videoId)) next.delete(videoId)
+      else next.add(videoId)
+      return next
+    })
   }
 
   const videoQualities = info?.qualities.filter((q) => q.kind === 'video') ?? []
@@ -127,7 +219,7 @@ function Home() {
       <button
         key={q.id}
         type="button"
-        onClick={() => startDownload(q)}
+        onClick={() => handleQualityClick(q)}
         className="group flex items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-left transition hover:border-[var(--yt-red)] hover:shadow-sm"
       >
         <span className="flex items-center gap-2.5">
@@ -146,6 +238,8 @@ function Home() {
       </button>
     )
   }
+
+  const allSelected = playlist ? selectedIds.size === playlist.items.length : false
 
   return (
     <div className="page-wrap flex min-h-screen flex-col items-center justify-start py-12 md:py-20">
@@ -173,7 +267,7 @@ function Home() {
             inputMode="url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://www.youtube.com/watch?v=..."
+            placeholder="https://www.youtube.com/watch?v=... ou /playlist?list=..."
             className="h-12 flex-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 text-base text-[var(--ink)] outline-none transition focus:border-[var(--yt-red)]"
           />
           <button
@@ -202,7 +296,7 @@ function Home() {
         </div>
       )}
 
-      {/* Resultado */}
+      {/* Resultado — vídeo único */}
       {info && (
         <div className="rise-in feature-card mt-6 w-full max-w-2xl rounded-2xl border border-[var(--line)] p-5">
           <div className="flex flex-col gap-4 sm:flex-row">
@@ -250,6 +344,92 @@ function Home() {
         </div>
       )}
 
+      {/* Resultado — playlist */}
+      {playlist && (
+        <div className="rise-in feature-card mt-6 w-full max-w-2xl rounded-2xl border border-[var(--line)] p-5">
+          {/* Cabeçalho */}
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--yt-red)]/10">
+              <List className="h-4 w-4 text-[var(--yt-red)]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="line-clamp-2 text-lg font-bold leading-snug">{playlist.title}</h2>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-sm text-[var(--ink-soft)]">
+                {playlist.uploader && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <User className="h-3.5 w-3.5" /> {playlist.uploader}
+                  </span>
+                )}
+                <span>{playlist.itemCount} vídeos</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Controles */}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleSelectAll}
+              className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-sm font-medium transition hover:border-[var(--yt-red)] hover:text-[var(--yt-red)]"
+            >
+              {allSelected ? 'Desmarcar tudo' : 'Marcar tudo'}
+            </button>
+            <span className="text-sm text-[var(--ink-soft)]">
+              {selectedIds.size} de {playlist.items.length} selecionados
+            </span>
+
+            <div className="ml-auto flex items-center gap-2">
+              <select
+                value={playlistQuality}
+                onChange={(e) => setPlaylistQuality(e.target.value)}
+                className="h-9 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-sm text-[var(--ink)] outline-none transition focus:border-[var(--yt-red)]"
+              >
+                {PLAYLIST_QUALITIES.map((q) => (
+                  <option key={q.id} value={q.id}>
+                    {q.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={startPlaylistQueue}
+                disabled={selectedIds.size === 0}
+                className="flex h-9 items-center gap-2 rounded-lg bg-[var(--yt-red)] px-4 text-sm font-bold text-white transition hover:bg-[var(--yt-red-dark)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Baixar selecionados
+              </button>
+            </div>
+          </div>
+
+          {/* Lista de itens */}
+          <div className="mt-3 max-h-[28rem] overflow-y-auto rounded-xl border border-[var(--line)]">
+            {playlist.items.map((item, idx) => (
+              <label
+                key={item.videoId}
+                className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 transition hover:bg-black/[0.04] ${idx !== 0 ? 'border-t border-[var(--line)]' : ''}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(item.videoId)}
+                  onChange={() => toggleItem(item.videoId)}
+                  className="h-4 w-4 shrink-0 accent-[var(--yt-red)]"
+                />
+                <span className="w-6 shrink-0 text-right text-xs tabular-nums text-[var(--ink-soft)]">
+                  {item.index}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium leading-snug">{item.title}</span>
+                  {item.duration ? (
+                    <span className="text-xs text-[var(--ink-soft)]">{formatDuration(item.duration)}</span>
+                  ) : null}
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
       <footer className="mt-auto pt-12 text-center text-xs text-[var(--ink-soft)]">
         Use apenas para conteúdo próprio, com permissão ou licença que permita o download.
       </footer>
@@ -260,8 +440,12 @@ function Home() {
           <div className="island-shell w-full max-w-md rounded-2xl p-6">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="island-kicker">Baixando</p>
-                <h3 className="mt-1 line-clamp-2 font-bold leading-snug">{info?.title}</h3>
+                <p className="island-kicker">
+                  {download.queueTotal !== undefined
+                    ? `Baixando ${(download.queuePos ?? 0) + 1} de ${download.queueTotal}`
+                    : 'Baixando'}
+                </p>
+                <h3 className="mt-1 line-clamp-2 font-bold leading-snug">{download.currentTitle}</h3>
                 <p className="mt-0.5 text-sm text-[var(--ink-soft)]">
                   {download.quality.label} · {download.quality.ext.toUpperCase()}
                 </p>
@@ -291,16 +475,18 @@ function Home() {
                 </div>
                 <div className="mt-2.5 flex items-center justify-between text-sm">
                   <span className="flex items-center gap-2 text-[var(--ink-soft)]">
-                    {download.status === 'done' ? (
+                    {download.status === 'done' && download.queueTotal === undefined ? (
                       <CheckCircle2 className="h-4 w-4 text-[var(--ok)]" />
                     ) : (
                       <Loader2 className="h-4 w-4 animate-spin text-[var(--yt-red)]" />
                     )}
-                    {download.status === 'done' ? 'Download iniciado!' : download.stage}
+                    {download.status === 'done' && download.queueTotal === undefined
+                      ? 'Download iniciado!'
+                      : download.stage}
                   </span>
                   <span className="font-bold tabular-nums">{download.percent}%</span>
                 </div>
-                {download.status === 'done' && (
+                {download.status === 'done' && download.queueTotal === undefined && (
                   <p className="mt-3 text-xs text-[var(--ink-soft)]">
                     Se o download não começar, verifique a barra de downloads do navegador.
                   </p>

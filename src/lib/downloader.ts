@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { resolveBinaries, ytdlpExtraArgs } from './bin'
-import type { VideoInfo, VideoQuality } from './youtube'
+import type { VideoInfo, VideoQuality, PlaylistInfo, PlaylistItem } from './youtube'
 
 const execFileAsync = promisify(execFile)
 const BASE_ARGS = ['--no-warnings', '--no-playlist', '--no-check-certificates']
@@ -111,5 +111,61 @@ export async function fetchVideoInfo(videoId: string): Promise<VideoInfo> {
     duration: raw.duration ?? null,
     uploader: raw.uploader ?? null,
     qualities,
+  }
+}
+
+type RawPlaylistEntry = {
+  id: string
+  title?: string
+  duration?: number | null
+  uploader?: string | null
+  thumbnail?: string | null
+  playlist_index?: number | null
+}
+
+type RawPlaylist = {
+  title?: string
+  uploader?: string | null
+  playlist_count?: number | null
+  entries?: RawPlaylistEntry[]
+}
+
+/** Lê os itens de uma playlist via --flat-playlist (sem baixar vídeos). */
+export async function fetchPlaylistInfo(playlistId: string): Promise<PlaylistInfo> {
+  const { ytdlp } = await resolveBinaries()
+
+  const { stdout } = await execFileAsync(
+    ytdlp,
+    [
+      '--flat-playlist',
+      '--dump-single-json',
+      '--no-warnings',
+      '--no-check-certificates',
+      ...ytdlpExtraArgs(),
+      `https://www.youtube.com/playlist?list=${playlistId}`,
+    ],
+    { maxBuffer: 1024 * 1024 * 128, windowsHide: true },
+  )
+
+  const raw = JSON.parse(stdout) as RawPlaylist
+  const entries = raw.entries ?? []
+
+  const items: PlaylistItem[] = entries
+    .filter((e) => e.id)
+    .map((e, i) => ({
+      videoId: e.id,
+      title: e.title ?? `Faixa ${i + 1}`,
+      duration: e.duration ?? null,
+      uploader: e.uploader ?? null,
+      thumbnail: e.thumbnail ?? null,
+      index: e.playlist_index ?? i + 1,
+    }))
+
+  return {
+    playlistId,
+    title: raw.title ?? 'Playlist',
+    uploader: raw.uploader ?? null,
+    itemCount: raw.playlist_count ?? items.length,
+    items,
   }
 }

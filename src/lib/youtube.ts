@@ -21,7 +21,39 @@ export type VideoInfo = {
   qualities: VideoQuality[]
 }
 
+export type PlaylistItem = {
+  videoId: string
+  title: string
+  duration: number | null
+  uploader: string | null
+  thumbnail: string | null
+  index: number
+}
+
+export type PlaylistInfo = {
+  playlistId: string
+  title: string
+  uploader: string | null
+  itemCount: number
+  items: PlaylistItem[]
+}
+
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
+
+/** Retorna true se a URL for uma playlist pura (pathname = /playlist). */
+export function isPlaylistUrl(value: string): boolean {
+  try {
+    const u = new URL(value.trim())
+    const host = u.hostname.replace(/^www\./, '')
+    return (
+      (host === 'youtube.com' || host === 'm.youtube.com') &&
+      u.pathname === '/playlist' &&
+      !!u.searchParams.get('list')
+    )
+  } catch {
+    return false
+  }
+}
 
 /** Extrai o ID de 11 caracteres de qualquer formato de link do YouTube. */
 export function extractVideoId(value: string): string | null {
@@ -73,5 +105,26 @@ export const extractVideo = createServerFn({ method: 'POST' })
       throw new Error(
         'Não consegui ler esse vídeo. Ele pode ser privado, restrito por idade ou indisponível.',
       )
+    }
+  })
+
+export const extractPlaylist = createServerFn({ method: 'POST' })
+  .validator((url: unknown) => {
+    if (typeof url !== 'string' || !url.trim()) {
+      throw new Error('Cole um link do YouTube.')
+    }
+    if (!isPlaylistUrl(url)) {
+      throw new Error('Esse link não parece ser uma playlist do YouTube.')
+    }
+    return new URL(url.trim()).searchParams.get('list')!
+  })
+  .handler(async ({ data: playlistId }): Promise<PlaylistInfo> => {
+    const { fetchPlaylistInfo } = await import('#/lib/downloader')
+    try {
+      return await fetchPlaylistInfo(playlistId)
+    } catch (err) {
+      const e = err as { stderr?: string; message?: string }
+      console.error('[extractPlaylist] yt-dlp falhou:', e.stderr || e.message || err)
+      throw new Error('Não consegui ler essa playlist. Ela pode ser privada ou indisponível.')
     }
   })
