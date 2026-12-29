@@ -71,7 +71,10 @@ function writableCookies(): string | null {
  * Ambos configuráveis por env (YT_DLP_COOKIES / YT_DLP_PLAYER_CLIENT).
  */
 export function ytdlpExtraArgs(): string[] {
-  const args: string[] = []
+  // O YouTube exige um runtime JavaScript para liberar os formatos; sem ele os
+  // downloads falham com HTTP 403. O yt-dlp só habilita o deno por padrão, então
+  // apontamos para o próprio Node que está rodando este servidor.
+  const args: string[] = ['--js-runtimes', `node:${process.execPath}`]
 
   const cookies = writableCookies()
   if (cookies) args.push('--cookies', cookies)

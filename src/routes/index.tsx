@@ -34,6 +34,8 @@ type DownloadState = {
   error?: string
   queueTotal?: number
   queuePos?: number // 0-based
+  queueFailed?: number // itens da playlist que falharam
+  queueFinished?: boolean
 }
 
 const PLAYLIST_QUALITIES = [
@@ -81,6 +83,7 @@ function Home() {
   const esRef = useRef<EventSource | null>(null)
   const queueRef = useRef<Array<{ videoId: string; title: string }>>([])
   const queuePosRef = useRef(0)
+  const queueFailedRef = useRef(0)
   const queueQualityRef = useRef(PLAYLIST_QUALITIES[0])
 
   useEffect(() => () => esRef.current?.close(), [])
@@ -117,6 +120,25 @@ function Home() {
     a.remove()
   }
 
+  /** Passa para o próximo item da playlist, ou encerra a fila no último. */
+  function advanceQueue(queueTotal: number) {
+    const nextPos = queuePosRef.current + 1
+    if (nextPos >= queueTotal) {
+      setDownload((prev) =>
+        prev ? { ...prev, queueFinished: true, queueFailed: queueFailedRef.current } : prev,
+      )
+      return
+    }
+    queuePosRef.current = nextPos
+    const queue = queueRef.current
+    setTimeout(() => {
+      // Modal fechado (ou outra fila iniciada) durante a espera: não continua.
+      if (queueRef.current !== queue) return
+      const next = queue[nextPos]
+      startSingleDownload(next.videoId, next.title, queueQualityRef.current, queueTotal, nextPos)
+    }, 800)
+  }
+
   function startSingleDownload(
     videoId: string,
     title: string,
@@ -146,17 +168,13 @@ function Home() {
       if (data.status === 'done' && data.jobId) {
         es.close()
         triggerFileDownload(data.jobId, title)
-        const nextPos = queuePosRef.current + 1
-        if (queueTotal !== undefined && nextPos < queueTotal) {
-          queuePosRef.current = nextPos
-          const next = queueRef.current[nextPos]
-          const q = queueQualityRef.current
-          setTimeout(() => {
-            startSingleDownload(next.videoId, next.title, q, queueTotal, nextPos)
-          }, 800)
-        }
+        if (queueTotal !== undefined) advanceQueue(queueTotal)
       } else if (data.status === 'error') {
         es.close()
+        if (queueTotal !== undefined) {
+          queueFailedRef.current += 1
+          advanceQueue(queueTotal)
+        }
       }
     }
 
@@ -167,6 +185,10 @@ function Home() {
           ? { ...prev, status: 'error', error: 'Conexão de progresso perdida.' }
           : prev,
       )
+      if (queueTotal !== undefined) {
+        queueFailedRef.current += 1
+        advanceQueue(queueTotal)
+      }
     }
   }
 
@@ -182,6 +204,7 @@ function Home() {
     queueRef.current = selectedItems.map((i) => ({ videoId: i.videoId, title: i.title }))
     queueQualityRef.current = quality
     queuePosRef.current = 0
+    queueFailedRef.current = 0
     const first = queueRef.current[0]
     startSingleDownload(first.videoId, first.title, quality, selectedItems.length, 0)
   }
@@ -238,6 +261,9 @@ function Home() {
       </button>
     )
   }
+
+  const downloadFinished =
+    download?.queueTotal === undefined ? download?.status === 'done' : !!download.queueFinished
 
   const allSelected = playlist ? selectedIds.size === playlist.items.length : false
 
@@ -460,7 +486,7 @@ function Home() {
               </button>
             </div>
 
-            {download.status === 'error' ? (
+            {download.status === 'error' && !download.queueFinished ? (
               <div className="mt-5 flex items-start gap-2.5 text-sm text-[var(--yt-red-dark)]">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{download.error ?? 'Falha no download.'}</span>
@@ -470,23 +496,26 @@ function Home() {
                 <div className="mt-5 h-3 w-full overflow-hidden rounded-full bg-black/10">
                   <div
                     className="h-full rounded-full bg-[var(--yt-red)] transition-[width] duration-300 ease-out"
-                    style={{ width: `${download.percent}%` }}
+                    style={{ width: `${downloadFinished ? 100 : download.percent}%` }}
                   />
                 </div>
                 <div className="mt-2.5 flex items-center justify-between text-sm">
                   <span className="flex items-center gap-2 text-[var(--ink-soft)]">
-                    {download.status === 'done' && download.queueTotal === undefined ? (
+                    {downloadFinished ? (
                       <CheckCircle2 className="h-4 w-4 text-[var(--ok)]" />
                     ) : (
                       <Loader2 className="h-4 w-4 animate-spin text-[var(--yt-red)]" />
                     )}
-                    {download.status === 'done' && download.queueTotal === undefined
-                      ? 'Download iniciado!'
-                      : download.stage}
+                    {!downloadFinished
+                      ? download.stage
+                      : download.queueTotal === undefined
+                        ? 'Download iniciado!'
+                        : `${download.queueTotal - (download.queueFailed ?? 0)} de ${download.queueTotal} baixados` +
+                          (download.queueFailed ? ` · ${download.queueFailed} com falha` : '')}
                   </span>
-                  <span className="font-bold tabular-nums">{download.percent}%</span>
+                  <span className="font-bold tabular-nums">{downloadFinished ? 100 : download.percent}%</span>
                 </div>
-                {download.status === 'done' && download.queueTotal === undefined && (
+                {downloadFinished && (
                   <p className="mt-3 text-xs text-[var(--ink-soft)]">
                     Se o download não começar, verifique a barra de downloads do navegador.
                   </p>

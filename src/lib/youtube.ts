@@ -46,7 +46,7 @@ export function isPlaylistUrl(value: string): boolean {
     const u = new URL(value.trim())
     const host = u.hostname.replace(/^www\./, '')
     return (
-      (host === 'youtube.com' || host === 'm.youtube.com') &&
+      (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') &&
       u.pathname === '/playlist' &&
       !!u.searchParams.get('list')
     )

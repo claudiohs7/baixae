@@ -3,6 +3,13 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
+# O YouTube muda sempre e quebra versoes antigas do yt-dlp (erro 403): atualiza a cada inicio.
+$ytdlp = "$PSScriptRoot\node_modules\youtube-dl-exec\bin\yt-dlp.exe"
+if (Test-Path $ytdlp) {
+  Write-Host "Atualizando o yt-dlp..." -ForegroundColor Cyan
+  & $ytdlp -U
+}
+
 Write-Host "[1/3] Gerando o build de producao..." -ForegroundColor Cyan
 npm run build
 
