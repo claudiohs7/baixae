@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 
 const CONTENT_TYPES: Record<string, string> = {
   mp4: 'video/mp4',
+  avi: 'video/x-msvideo',
   webm: 'video/webm',
   mkv: 'video/x-matroska',
   m4a: 'audio/mp4',

@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
+import { AVI_AUDIO_KBPS, findAviProfile, type AviProfile } from './avi'
 import { resolveBinaries, ytdlpExtraArgs } from './bin'
 
 const BASE_ARGS = ['--no-warnings', '--no-playlist', '--no-check-certificates']
@@ -44,6 +45,15 @@ export function disposeJob(id: string) {
   }
 }
 
+function aviArgs({ videoKbps }: AviProfile): string {
+  const maxrate = Math.round(videoKbps * 1.5)
+  return (
+    '-c:v mpeg4 -vtag XVID -vf scale=trunc(iw/2)*2:trunc(ih/2)*2 -fpsmax 30 -pix_fmt yuv420p ' +
+    `-b:v ${videoKbps}k -maxrate ${maxrate}k -bufsize ${maxrate}k ` +
+    `-c:a libmp3lame -b:a ${AVI_AUDIO_KBPS}k -ar 44100 -ac 2`
+  )
+}
+
 function buildFormatArgs(quality: string, output: string): string[] {
   if (quality === 'audio') {
     return ['-f', 'ba[ext=m4a]/ba/bestaudio', '-o', output]
@@ -55,17 +65,35 @@ function buildFormatArgs(quality: string, output: string): string[] {
       '-o', output,
     ]
   }
-  const h = Number(quality)
+  const avi = findAviProfile(quality)
+  const h = avi ? avi.height : Number(quality)
+  // Primeiro a altura EXATA: o YouTube só tem avc1 até 1080p, então pedir
+  // "avc1 até 2160p" devolvia 1080p. A ordem espelha pickVideo() em downloader.ts.
   const format =
+    `bv[height=${h}][vcodec^=avc1][protocol=https]+ba[ext=m4a]/` +
+    `bv[height=${h}][ext=mp4][protocol=https]+ba[ext=m4a]/` +
+    `bv[height=${h}]+ba[ext=m4a]/` +
     `bv*[height<=${h}][vcodec^=avc1]+ba[ext=m4a]/` +
     `bv*[height<=${h}][ext=mp4]+ba[ext=m4a]/` +
     `b[height<=${h}][ext=mp4]/` +
     `bv*[height<=${h}]+ba[ext=m4a]/` +
     `bv*[height<=${h}]+ba/b[height<=${h}]`
-  return ['-f', format, '--merge-output-format', 'mp4', '-o', output]
+  const args = ['-f', format, '--merge-output-format', 'mp4', '-o', output]
+  // AVI para som automotivo/DVD: esses aparelhos só leem MPEG-4 ASP (Xvid) + MP3
+  // estéreo, em definição padrão. Os args vêm depois dos do yt-dlp e prevalecem.
+  if (avi) args.push('--recode-video', 'avi', '--ppa', `VideoConvertor+ffmpeg_o:${aviArgs(avi)}`)
+  return args
 }
 
 const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '')
+
+/**
+ * Faxina de segurança: se o usuário nunca baixar, descarta 10 min depois de TERMINAR.
+ * (Contar desde o início apagaria downloads/conversões longos ainda em andamento.)
+ */
+function scheduleCleanup(id: string) {
+  setTimeout(() => disposeJob(id), TEN_MINUTES)
+}
 
 /** Inicia o download em background e devolve o id do job imediatamente. */
 export function startJob(videoId: string, quality: string): string {
@@ -76,11 +104,6 @@ export function startJob(videoId: string, quality: string): string {
   jobs.set(id, job)
 
   void launch(job, videoId, quality, output, tmpDir)
-
-  // Faxina de segurança: se o usuário nunca baixar, descarta após 10 min.
-  setTimeout(() => {
-    if (jobs.has(id)) disposeJob(id)
-  }, TEN_MINUTES)
 
   return id
 }
@@ -100,6 +123,7 @@ async function launch(
     job.status = 'error'
     job.error = 'Não foi possível localizar o yt-dlp/ffmpeg no servidor.'
     cleanupDir(tmpDir)
+    scheduleCleanup(job.id)
     return
   }
 
@@ -136,7 +160,12 @@ async function launch(
     }
     if (/Merging|ExtractAudio|Fixing|Remux|Converting/i.test(line)) {
       job.status = 'processing'
-      job.stage = quality === 'mp3' ? 'Convertendo para MP3…' : 'Juntando áudio e vídeo…'
+      job.stage =
+        quality === 'mp3'
+          ? 'Convertendo para MP3…'
+          : /Converting/i.test(line)
+            ? 'Convertendo para AVI… (pode demorar)'
+            : 'Juntando áudio e vídeo…'
       job.percent = Math.max(job.percent, 95)
     }
   }
@@ -161,10 +190,12 @@ async function launch(
     job.status = 'error'
     job.error = 'Não foi possível iniciar o download.'
     cleanupDir(tmpDir)
+    scheduleCleanup(job.id)
   })
 
   child.on('close', async (code) => {
     if (job.status === 'error') return
+    scheduleCleanup(job.id)
     if (code !== 0) {
       job.status = 'error'
       job.error = 'Falha ao baixar. Tente outra qualidade.'

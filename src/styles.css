@@ -126,6 +126,73 @@ a {
   margin-inline: auto;
 }
 
+/* Prévia: cartão no rodapé em telas pequenas; vídeo grande ao lado da lista nas demais. */
+.preview-player {
+  position: fixed;
+  inset-inline: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 60;
+}
+
+/* No celular fica em cima, porque o player ocupa a parte de baixo. */
+.downloads-tray {
+  position: fixed;
+  inset-inline: 0.75rem;
+  top: 0.75rem;
+  z-index: 50;
+}
+
+@media (min-width: 640px) {
+  .downloads-tray {
+    top: auto;
+    right: auto;
+    bottom: 1rem;
+    left: 1rem;
+    width: 21rem;
+  }
+  .preview-player {
+    left: auto;
+    width: 22rem;
+  }
+}
+
+@media (min-width: 1100px) {
+  :root {
+    /* 42rem da lista + margens; a altura limita para o vídeo 16:9 caber na tela. */
+    --preview-width: max(20rem, min(50rem, 100vw - 47rem, (100vh - 12rem) * 16 / 9));
+  }
+  .preview-player {
+    top: 50%;
+    right: 1.5rem;
+    bottom: auto;
+    width: var(--preview-width);
+    transform: translateY(-50%);
+  }
+  /* Abre espaço: a página fica centralizada no que sobra. */
+  .page-wrap.preview-open {
+    width: min(1080px, calc(100% - var(--preview-width) - 4rem));
+    margin-right: calc(var(--preview-width) + 2.5rem);
+  }
+  .preview-spacer {
+    display: none;
+  }
+}
+
+/* Tela larga: cabe ao lado sem mover a lista do centro. */
+@media (min-width: 1800px) {
+  :root {
+    --preview-width: max(20rem, min(50rem, 50vw - 25rem, (100vh - 12rem) * 16 / 9));
+  }
+  .preview-player {
+    left: calc(50% + 22.5rem);
+    right: auto;
+  }
+  .page-wrap.preview-open {
+    width: min(1080px, calc(100% - 2rem));
+    margin-right: auto;
+  }
+}
+
 .display-title {
   font-family: var(--font-sans);
   font-weight: 900;

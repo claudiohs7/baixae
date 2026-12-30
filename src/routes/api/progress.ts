@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { findAviProfile } from '#/lib/avi'
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 
@@ -13,7 +14,7 @@ export const Route = createFileRoute('/api/progress')({
         if (!VIDEO_ID.test(videoId)) {
           return new Response('ID inválido.', { status: 400 })
         }
-        if (quality !== 'audio' && quality !== 'mp3' && !/^\d{2,4}$/.test(quality)) {
+        if (quality !== 'audio' && quality !== 'mp3' && !findAviProfile(quality) && !/^\d{2,4}$/.test(quality)) {
           return new Response('Qualidade inválida.', { status: 400 })
         }
 
